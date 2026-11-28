@@ -1,11 +1,10 @@
 import json
 import random
 import streamlit as st
-from vocabulary import parse_pairs, make_deck, matches
+from vocabulary import parse_pairs, make_deck, matches, display_answer
 
 
-def render(data, deck, user, conn, save_deck):
-    st.subheader('Woordjes')
+def render_import(data, save_deck):
     with st.expander('Woordenlijst importeren of plakken'):
         name = st.text_input('Naam woordenlijst', key='v_name')
         a, b = st.columns(2)
@@ -27,9 +26,12 @@ def render(data, deck, user, conn, save_deck):
                 st.rerun()
             except (ValueError, UnicodeError) as error:
                 st.error(str(error))
+
+
+def render(data, deck, user, conn, save_deck):
     current = next(d for d in data['decks'] if d['name'] == deck)
     if current.get('kind') != 'vocabulary':
-        st.info('Importeer een woordenlijst hierboven, of maak van dit deck een woordenlijst.')
+        st.info('Dit deck is nog geen woordenlijst. Nieuwe woordenlijsten importeer je via Kaarten.')
         with st.form('v_convert'):
             source = st.text_input('Bron­taal', 'NL')
             target = st.text_input('Doeltaal', 'EN')
@@ -40,7 +42,6 @@ def render(data, deck, user, conn, save_deck):
                     st.rerun()
                 st.error('Vul beide talen in.')
         return
-    st.caption('Woorden toevoegen, wijzigen en verwijderen kan via het tabblad Kaarten. Gebruik | voor alternatieven aan beide kanten.')
     exercise(current, user, deck, conn)
 
 
@@ -48,10 +49,14 @@ def render(data, deck, user, conn, save_deck):
 def exercise(current, user, deck, conn):
     cards = current['cards']
     languages = (current.get('source_language', 'NL'), current.get('target_language', 'EN'))
-    direction = st.radio('Oefenrichting', [0, 1], format_func=lambda n: f'{languages[n]} → {languages[1-n]}', horizontal=True, key='v_direction')
-    mode = st.radio('Oefenvorm', ['Flashcards', 'Antwoord typen'], horizontal=True, key='v_mode')
-    accents = st.checkbox('Accenten negeren bij antwoordcontrole', key='v_accents')
-    st.caption('Hoofdletters, extra spaties, afsluitende .!? en typografische apostroffen worden genegeerd. Spelling, lidwoorden en accenten tellen mee; accenten kun je hierboven uitschakelen.')
+    # Settings stay collapsed so the practice screen has as little distraction as possible.
+    settings = st.expander('⚙️ Instellingen')
+    with settings:
+        direction = st.radio('Oefenrichting', [0, 1], format_func=lambda n: f'{languages[n]} → {languages[1-n]}', horizontal=True, key='v_direction')
+        mode = st.radio('Oefenvorm', ['Flashcards', 'Antwoord typen'], horizontal=True, key='v_mode')
+        accents = st.checkbox('Accenten negeren bij antwoordcontrole', key='v_accents')
+        st.caption('Staan er meerdere betekenissen, geef ze dan allemaal (volgorde maakt niet uit, scheiden met komma of spatie). '
+                   'Tekst tussen haakjes mag je weglaten. Hoofdletters en extra spaties tellen niet mee; spelling, lidwoorden en accenten wel.')
     conn.execute('''CREATE TABLE IF NOT EXISTS vocabulary_progress(
         user TEXT, deck TEXT, card_id TEXT, direction INTEGER, attempts INTEGER DEFAULT 0,
         correct INTEGER DEFAULT 0, PRIMARY KEY(user,deck,card_id,direction))''')
@@ -73,18 +78,16 @@ def exercise(current, user, deck, conn):
             st.button('Helemaal opnieuw beginnen', key='v_start_over', on_click=start_round, args=(conn, cards, None))
             return
         start_round(conn, cards, None)
-    st.button('Helemaal opnieuw beginnen', key='v_start_over', on_click=start_round, args=(conn, cards, None))
+    with settings:
+        st.button('Helemaal opnieuw beginnen', key='v_start_over', on_click=start_round, args=(conn, cards, None))
     queue = st.session_state.v_queue
     previous = st.session_state.get('v_last_answer')
     if mode == 'Antwoord typen' and previous:
         correct, answer, prompt, expected = previous
-        message = f"Vorig woord: {prompt} — jouw antwoord: {answer}"
         if correct:
-            st.success('Goed! ' + message)
+            st.success(f'Goed! {prompt} = {answer}')
         else:
-            st.error('Nog oefenen. ' + message)
-        st.info('Toegestane antwoorden: ' + expected)
-        if not correct:
+            st.error(f'Nog oefenen. {prompt} — jij: {answer} — goed: {display_answer(expected)}')
             st.button('Toch goed rekenen', key='v_override', on_click=override_answer, args=(conn,))
     if not queue:
         st.success('Oefenronde afgerond.')
@@ -92,7 +95,7 @@ def exercise(current, user, deck, conn):
     else:
         card = next(c for c in cards if c['id'] == queue[0])
         front, back = ('front', 'back') if direction == 0 else ('back', 'front')
-        st.caption(f'Nog {len(queue)} woorden in deze ronde')
+        st.caption(f'Nog {len(queue)}')
         st.subheader(card[front].split('|')[0].strip())
         feedback = st.session_state.v_feedback
         if mode == 'Antwoord typen':
@@ -107,14 +110,10 @@ def exercise(current, user, deck, conn):
             if not st.session_state.v_reveal:
                 st.button('Draai woordkaart om', on_click=reveal)
             else:
-                st.info(card[back])
+                st.info(display_answer(card[back]))
                 for label, correct in [('Juist onthouden', True), ('Nog oefenen', False)]:
                     st.button(label, on_click=grade_flashcard,
                               args=(conn, user, deck, card['id'], direction, correct))
-    rows = conn.execute('SELECT direction, SUM(attempts), SUM(correct) FROM vocabulary_progress WHERE user=? AND deck=? GROUP BY direction', (user, deck)).fetchall()
-    for row in rows:
-        st.caption(f'{languages[row[0]]} → {languages[1-row[0]]}: {row[2]} goed van {row[1]} pogingen (alle oefenrondes).')
-    st.caption('Woordjes oefent alle woorden; fouten komen opnieuw terug. Deze voortgang staat los van de spaced-repetitionplanning in Leren.')
 
 
 def record(conn, user, deck, cid, direction, correct):
@@ -148,10 +147,6 @@ def check_answer(key, expected, accents, conn, user, deck, cid, direction, promp
 
 def reveal():
     st.session_state.v_reveal = True
-
-
-def restart():
-    st.session_state.v_marker = None
 
 
 def grade_flashcard(conn, user, deck, cid, direction, correct):

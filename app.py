@@ -1,43 +1,29 @@
 
 import streamlit as st
 import streamlit_hotkeys as hotkeys
-import json, csv, io, sqlite3, math, hashlib, random
+import json, csv, io, sqlite3, hashlib, random
 import uuid
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 from pathlib import Path
 
 DB = str(Path(__file__).with_name("studyflash_local.db"))
 DEFAULT_USER = "dochter"
 BUNDLED_PACKAGE = Path(__file__).with_name("shared_decks.json")
+# Old deck name -> new name. Progress rows and stored decks are moved over once.
+DECK_RENAMES = {"bergenzee": "Aardrijkskunde - Begrippen hoofdstuk 2"}
+# Decks that are no longer shown, even if an old copy is still in the database.
+REMOVED_DECKS = {"Latijn - Castor et Pollux 6", "Engels - Nederlands (voorbeeld)"}
+OTHER_SUBJECT = "Overig"
 
 st.set_page_config(page_title="StudyFlash Local", page_icon="📚", layout="wide")
 
 st.markdown("""
 <style>
-.studyflash-title {
-    font-size: 2.25rem;
-    font-weight: 700;
-    line-height: 1.2;
-    margin: 0 0 0.8rem 0;
-}
 @media (max-width: 768px) {
     .main .block-container {
         padding-top: 0.75rem !important;
         padding-left: 0.75rem !important;
         padding-right: 0.75rem !important;
-    }
-    .studyflash-title {
-        display: none;
-    }
-    div[data-baseweb="tab-list"] {
-        gap: 0.1rem;
-        overflow-x: auto;
-        flex-wrap: nowrap;
-    }
-    div[data-baseweb="tab-list"] button {
-        min-width: max-content;
-        padding: 0.35rem 0.5rem;
-        font-size: 0.85rem;
     }
     h3 { font-size: 1.25rem !important; }
 }
@@ -48,6 +34,21 @@ def db():
     c = sqlite3.connect(DB, check_same_thread=False)
     c.row_factory = sqlite3.Row
     return c
+
+def rename_decks(c):
+    tables = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for old, new in DECK_RENAMES.items():
+        for table in ("progress", "stamp_progress", "vocabulary_progress", "vocabulary_rounds"):
+            if table in tables:
+                c.execute(f"UPDATE OR IGNORE {table} SET deck=? WHERE deck=?", (new, old))
+        row = c.execute("SELECT deck_json FROM shared_decks WHERE name=?", (old,)).fetchone()
+        if row:
+            if not c.execute("SELECT 1 FROM shared_decks WHERE name=?", (new,)).fetchone():
+                deck_data = json.loads(row["deck_json"])
+                deck_data["name"] = new
+                c.execute("INSERT INTO shared_decks(name, deck_json, updated_at) VALUES(?,?,?)",
+                          (new, json.dumps(deck_data, ensure_ascii=False), datetime.now().isoformat()))
+            c.execute("DELETE FROM shared_decks WHERE name=?", (old,))
 
 def init_db():
     c = db()
@@ -82,62 +83,16 @@ def init_db():
         user TEXT NOT NULL, deck TEXT NOT NULL, card_id TEXT NOT NULL,
         correct INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(user, deck, card_id))""")
+    columns = [row[1] for row in c.execute("PRAGMA table_info(stamp_progress)")]
+    if "wrong" not in columns:
+        c.execute("ALTER TABLE stamp_progress ADD COLUMN wrong INTEGER NOT NULL DEFAULT 0")
+    rename_decks(c)
     c.commit()
     return c
 
 if "db_connection" not in st.session_state:
     st.session_state.db_connection = init_db()
 CONN = st.session_state.db_connection
-
-def ensure_progress(user, deck, cards):
-    for card in cards:
-        cid = str(card["id"])
-        CONN.execute("""INSERT OR IGNORE INTO progress
-            (user, deck, card_id, due, interval, ease, reps, lapses, last_quality)
-            VALUES(?,?,?,?,?,?,?,?,?)""",
-            (user, deck, cid, date.today().isoformat(), 0, 2.5, 0, 0, None))
-    CONN.commit()
-
-def get_progress(user, deck, cid):
-    return CONN.execute("SELECT * FROM progress WHERE user=? AND deck=? AND card_id=?",
-                         (user,deck,cid)).fetchone()
-
-def deck_progress(user, deck, cards):
-    by_id = {row['card_id']: row for row in CONN.execute(
-        'SELECT * FROM progress WHERE user=? AND deck=?', (user, deck))}
-    return [by_id[str(card['id'])] for card in cards]
-
-def review(user, deck, card, quality):
-    # Lightweight SM-2-style scheduler:
-    # quality: 0=again, 1=hard, 2=good, 3=easy
-    p = get_progress(user, deck, str(card["id"]))
-    ease = float(p["ease"]); interval = float(p["interval"])
-    reps = int(p["reps"]); lapses = int(p["lapses"])
-    if quality == 0:
-        reps = 0
-        lapses += 1
-        interval = 0
-        ease = max(1.3, ease - 0.20)
-        due = date.today()
-    else:
-        if reps == 0:
-            interval = 1
-        elif reps == 1:
-            interval = 3
-        else:
-            mult = {1: 1.2, 2: ease, 3: ease + 0.3}[quality]
-            interval = max(1, round(interval * mult))
-        reps += 1
-        if quality == 1:
-            ease = max(1.3, ease - 0.15)
-        elif quality == 3:
-            ease += 0.10
-        due = date.today() if quality == 1 else date.today() + timedelta(days=interval)
-    CONN.execute("""UPDATE progress SET due=?, interval=?, ease=?, reps=?, lapses=?, last_quality=?
-                    WHERE user=? AND deck=? AND card_id=?""",
-                 (due.isoformat(), interval, ease, reps, lapses, quality,
-                  user, deck, str(card["id"])))
-    CONN.commit()
 
 def ensure_stamp_progress(user, deck, cards):
     for card in cards:
@@ -151,13 +106,28 @@ def remaining_stamp_ids(user, deck):
         (user, deck))]
 
 def mark_stamp(user, deck, card_id, correct):
-    CONN.execute("UPDATE stamp_progress SET correct=? WHERE user=? AND deck=? AND card_id=?",
-                 (1 if correct else 0, user, deck, str(card_id)))
+    CONN.execute("""UPDATE stamp_progress SET correct=?, wrong=wrong+?
+                    WHERE user=? AND deck=? AND card_id=?""",
+                 (1 if correct else 0, 0 if correct else 1, user, deck, str(card_id)))
     CONN.commit()
 
 def reset_stamp(user, deck):
     CONN.execute("UPDATE stamp_progress SET correct=0 WHERE user=? AND deck=?", (user, deck))
     CONN.commit()
+
+def mistakes_by_card(user, deck):
+    """card_id -> (wrong, right), summed over Woordjes (both directions) and Stampen."""
+    totals = {}
+    if CONN.execute("SELECT name FROM sqlite_master WHERE name='vocabulary_progress'").fetchone():
+        for row in CONN.execute("""SELECT card_id, SUM(attempts), SUM(correct) FROM vocabulary_progress
+                                   WHERE user=? AND deck=? GROUP BY card_id""", (user, deck)):
+            attempts, correct = row[1] or 0, row[2] or 0
+            totals[row[0]] = (max(attempts - correct, 0), correct)
+    for row in CONN.execute("SELECT card_id, wrong FROM stamp_progress WHERE user=? AND deck=?",
+                            (user, deck)):
+        wrong, right = totals.get(row[0], (0, 0))
+        totals[row[0]] = (wrong + (row[1] or 0), right)
+    return totals
 
 def load_package(upload):
     raw = upload.getvalue()
@@ -226,6 +196,14 @@ def current_deck():
         st.session_state.deck = names[0]
     return st.session_state.deck
 
+def subject_of(name):
+    """'Duits - Lektion 3' -> ('Duits', 'Lektion 3'); names without ' - ' go to Overig."""
+    subject, sep, rest = name.partition(" - ")
+    return (subject.strip(), rest.strip()) if sep and rest.strip() else (OTHER_SUBJECT, name)
+
+def select_deck(name):
+    st.session_state.deck = name
+
 def default_package():
     if BUNDLED_PACKAGE.exists():
         data = json.loads(BUNDLED_PACKAGE.read_text(encoding="utf-8"))
@@ -244,184 +222,69 @@ def default_package():
         }]
         }
     decks_by_name = {d["name"]: d for d in data.get("decks", [])}
-    example_path = Path(__file__).with_name('engels_nederlands_woordjes.csv')
-    if example_path.exists():
-        from vocabulary import load_example_csv
-        example_deck = load_example_csv(example_path)
-        decks_by_name[example_deck['name']] = example_deck
     for row in CONN.execute("SELECT deck_json FROM shared_decks"):
         stored_deck = json.loads(row["deck_json"])
         decks_by_name[stored_deck["name"]] = stored_deck
-    data["decks"] = list(decks_by_name.values())
+    data["decks"] = [d for name, d in decks_by_name.items() if name not in REMOVED_DECKS]
     return data
 
 if "data" not in st.session_state:
     st.session_state.data = default_package()
 
-st.markdown('<div class="studyflash-title">📚 StudyFlash</div>', unsafe_allow_html=True)
-
 if "pending_deck" in st.session_state:
     st.session_state.deck = st.session_state.pop("pending_deck")
 
 with st.sidebar:
-    st.header("📦 Cursus")
-    with st.expander("ℹ️ Over deze app"):
-        st.caption("Lokale Streamlit-leerapp zonder ingebouwde AI.")
-        st.write("Upload lesmateriaal als StudyFlash JSON- of CSV-pakket via de knop hieronder.")
     user = st.text_input("Gebruiker", value=st.session_state.get("user", DEFAULT_USER)).strip()
     user = user or DEFAULT_USER
     st.session_state.user = user
-    st.caption(f"Voortgang wordt bijgehouden voor: {user}")
-    up = st.file_uploader("Importeer ChatGPT-pakket", type=["json","csv"])
-    if up:
-        upload_key = f"{up.name}:{hashlib.sha256(up.getvalue()).hexdigest()}"
-        if st.session_state.get("last_imported_upload") != upload_key:
-            try:
-                imported_data = load_package(up)
-                save_shared_package(imported_data)
-                st.session_state.data = default_package()
-                names = [d["name"] for d in imported_data["decks"]]
-                st.session_state.deck = names[0] if names else None
-                st.session_state.last_imported_upload = upload_key
-                st.success("Pakket geïmporteerd.")
-            except Exception as e:
-                st.error(f"Import mislukt: {e}")
     deck = current_deck()
-    if deck:
-        st.session_state.deck = st.selectbox("Deck", [d["name"] for d in st.session_state.data["decks"]],
-                                             index=[d["name"] for d in st.session_state.data["decks"]].index(deck))
+    subjects = {}
+    for d in st.session_state.data["decks"]:
+        subject, title = subject_of(d["name"])
+        subjects.setdefault(subject, []).append((d["name"], title))
+    for subject in sorted(subjects, key=lambda s: (s == OTHER_SUBJECT, s.casefold())):
+        decks_in_subject = subjects[subject]
+        with st.expander(f"📁 {subject}", expanded=any(name == deck for name, _ in decks_in_subject)):
+            for name, title in decks_in_subject:
+                st.button(title, key=f"deck_{name}", on_click=select_deck, args=(name,),
+                          type="primary" if name == deck else "secondary",
+                          use_container_width=True)
     st.divider()
-    st.download_button("⬇️ Exporteer studiepakket",
-                       save_package(st.session_state.data),
-                       file_name="studyflash_package.json",
-                       mime="application/json")
+    with st.expander("📦 Importeren en exporteren"):
+        up = st.file_uploader("Importeer ChatGPT-pakket", type=["json","csv"])
+        if up:
+            upload_key = f"{up.name}:{hashlib.sha256(up.getvalue()).hexdigest()}"
+            if st.session_state.get("last_imported_upload") != upload_key:
+                try:
+                    imported_data = load_package(up)
+                    save_shared_package(imported_data)
+                    st.session_state.data = default_package()
+                    names = [d["name"] for d in imported_data["decks"]]
+                    st.session_state.deck = names[0] if names else None
+                    st.session_state.last_imported_upload = upload_key
+                    st.success("Pakket geïmporteerd.")
+                except Exception as e:
+                    st.error(f"Import mislukt: {e}")
+        st.download_button("⬇️ Exporteer studiepakket",
+                           save_package(st.session_state.data),
+                           file_name="studyflash_package.json",
+                           mime="application/json")
+    st.caption("StudyFlash Local is een onafhankelijke hobby-/prototype-app en niet verbonden aan Studyflash GmbH.")
 
 deck = current_deck()
 if not deck:
     st.warning("Geen deck gevonden.")
     st.stop()
 cards = cards_for(deck)
-screen = st.radio("Scherm", ["🏠 Overzicht","🧠 Leren","📝 Stampen","📖 Samenvatting","✏️ Kaarten","📊 Voortgang","🌍 Woordjes"], horizontal=True, key="screen")
-if screen in ("🏠 Overzicht", "🧠 Leren", "📊 Voortgang"):
-    ensure_progress(user, deck, cards)
+screen = st.radio("Scherm", ["🌍 Woordjes","📝 Stampen","📊 Overzicht","✏️ Kaarten"],
+                  horizontal=True, key="screen", label_visibility="collapsed")
 
-if screen == "🏠 Overzicht":
-    d = next(x for x in st.session_state.data["decks"] if x["name"] == deck)
-    rows = deck_progress(user, deck, cards)
-    due = sum(r["due"] <= date.today().isoformat() for r in rows)
-    mastered = sum(r["reps"] >= 4 and r["interval"] >= 14 for r in rows)
-    a,b,c = st.columns(3)
-    a.metric("Kaarten", len(cards))
-    b.metric("Vandaag te herhalen", due)
-    c.metric("Beheerst", mastered)
-    st.subheader(d.get("description",""))
-    st.markdown(d.get("summary","Geen samenvatting beschikbaar."))
-    st.caption("Plan: eerst kaarten met due=today; daarna nieuwe kaarten. Het schema gebruikt een eenvoudige SM-2-achtige herhalingslogica.")
-
-if screen == "🧠 Leren":
-    enable_hotkeys = st.checkbox("Sneltoetsen inschakelen (uitschakelen bij typen)", value=False)
-    if enable_hotkeys:
-        hotkeys.activate([
-        hotkeys.hk("flip", code="Space", prevent_default=True),
-        hotkeys.hk("again", code="KeyZ", prevent_default=True),
-        hotkeys.hk("hard", code="KeyX", prevent_default=True),
-        hotkeys.hk("good", code="KeyC", prevent_default=True),
-        hotkeys.hk("easy", code="KeyV", prevent_default=True),
-    ], key="learning_keys")
-    flip_pressed = enable_hotkeys and hotkeys.pressed("flip", key="learning_keys")
-    pressed_quality = next((quality for shortcut, quality in
-                            [("again", 0), ("hard", 1), ("good", 2), ("easy", 3)]
-                            if enable_hotkeys and hotkeys.pressed(shortcut, key="learning_keys")), None)
-
-    rows = deck_progress(user, deck, cards)
-    learn_marker = f"{user}:{deck}"
-    if st.session_state.get("learn_marker") != learn_marker:
-        due_ids = [str(c["id"]) for c,r in zip(cards,rows)
-                   if r["due"] <= date.today().isoformat()]
-        random.shuffle(due_ids)
-        st.session_state.learn_queue = due_ids
-        st.session_state.learn_marker = learn_marker
-        st.session_state.show_answer = False
-    valid_ids = {str(c["id"]) for c in cards}
-    queue = [cid for cid in st.session_state.get("learn_queue", []) if cid in valid_ids]
-    st.session_state.learn_queue = queue
-    if not queue:
-        st.success("🎉 Leerronde klaar: alle woorden zijn met Good of Easy afgerond.")
-        if st.button("Nieuwe leerronde met alle woorden"):
-            new_queue = [str(c["id"]) for c in cards]
-            random.shuffle(new_queue)
-            st.session_state.learn_queue = new_queue
-            st.session_state.show_answer = False
-            st.rerun()
-    else:
-        card_by_id = {str(c["id"]): c for c in cards}
-        card = card_by_id[queue[0]]
-        st.caption(f"Nog {len(set(queue))} actieve woorden")
-        st.markdown(f"### {card['front']}")
-        if st.session_state.show_answer:
-            st.markdown("---")
-            st.markdown(card["back"])
-            st.caption("Toetsen: Z = Again · X = Hard · C = Good · V = Easy")
-            cols = st.columns(4)
-            labels = [("Again",0),("Hard",1),("Good",2),("Easy",3)]
-            for col,(lab,q) in zip(cols,labels):
-                if col.button(lab, use_container_width=True) or pressed_quality == q:
-                    review(user, deck, card, q)
-                    queue.pop(0)
-                    if q <= 1:
-                        difficult_ids = [str(c["id"]) for c in cards
-                                         if (p := get_progress(user, deck, str(c["id"])))
-                                         and p["due"] <= date.today().isoformat()
-                                         and p["last_quality"] in (None, 0, 1)]
-                        if 0 < len(difficult_ids) <= 4:
-                            good_ids = [str(c["id"]) for c in cards
-                                        if (p := get_progress(user, deck, str(c["id"])))
-                                        and p["last_quality"] in (2, 3)
-                                        and str(c["id"]) not in queue]
-                            if good_ids:
-                                queue.insert(0, random.choice(good_ids))
-                        queue.append(str(card["id"]))
-                    st.session_state.learn_queue = queue
-                    st.session_state.show_answer = False
-                    st.rerun()
-        else:
-            st.caption("Druk op de spatiebalk om het antwoord te tonen.")
-            if st.button("Toon antwoord", type="primary", use_container_width=True) or flip_pressed:
-                st.session_state.show_answer = True
-                st.rerun()
-
-    # Less prominent below the active card, especially on mobile.
-    with st.expander("➕ Kaart toevoegen tijdens het leren"):
-        quick_front = st.text_input("Vraag / voorkant", key="quick_front")
-        quick_back = st.text_area("Antwoord / achterkant", key="quick_back")
-        quick_tags = st.text_input("Tags (komma's)", key="quick_tags")
-        if st.button("Toevoegen en verder leren", type="primary", key="quick_add"):
-            if not quick_front.strip() or not quick_back.strip():
-                st.error("Vul zowel de vraag als het antwoord in.")
-            else:
-                ids = {str(c["id"]) for c in cards}
-                n = 1
-                cid = f"user-{n}"
-                while cid in ids:
-                    n += 1
-                    cid = f"user-{n}"
-                cid = "user-" + uuid.uuid4().hex
-                new_card = {
-                    "id": cid,
-                    "front": quick_front.strip(),
-                    "back": quick_back.strip(),
-                    "tags": [x.strip() for x in quick_tags.split(",") if x.strip()],
-                    "source": "user"
-                }
-                cards.append(new_card)
-                ensure_progress(user, deck, [new_card])
-                save_shared_deck(next(d for d in st.session_state.data["decks"] if d["name"] == deck))
-                st.session_state.learn_queue.append(cid)
-                st.success("Kaart toegevoegd en ingepland.")
-                st.rerun()
+if screen == "🌍 Woordjes":
+    from vocabulary_ui import render
+    render(st.session_state.data, deck, user, CONN, save_shared_deck)
 
 if screen == "📝 Stampen":
-    st.subheader("Stampen")
     ensure_stamp_progress(user, deck, cards)
     stamp_marker = f"{user}:{deck}"
     if st.session_state.get("stamp_marker") != stamp_marker:
@@ -444,13 +307,15 @@ if screen == "📝 Stampen":
             st.session_state.stamp_marker = None
             st.rerun()
     else:
+        # No text inputs on this screen, so hotkeys cannot swallow typing.
+        hotkeys.activate([hotkeys.hk("flip", code="Space", prevent_default=True)], key="stamp_keys")
         card_by_id = {str(c["id"]): c for c in cards}
         q = card_by_id[stamp_queue[0]]
-        st.write(f"Nog {len(remaining_ids)} van {len(cards)} kaarten te gaan")
+        st.caption(f"Nog {len(remaining_ids)} van {len(cards)}")
         st.markdown(f"### {q['front']}")
         if not st.session_state.get("stamp_reveal",False):
-            st.caption("Druk op de spatiebalk om het antwoord te tonen.")
-            if st.button("Toon modelantwoord", type="primary"):
+            if (st.button("Toon antwoord (spatiebalk)", type="primary")
+                    or hotkeys.pressed("flip", key="stamp_keys")):
                 st.session_state.stamp_reveal = True
                 st.rerun()
         else:
@@ -469,28 +334,25 @@ if screen == "📝 Stampen":
                 st.session_state.stamp_reveal = False
                 st.rerun()
 
-if screen == "📖 Samenvatting":
-    d = next(x for x in st.session_state.data["decks"] if x["name"] == deck)
-    st.subheader("Samenvatting")
-    st.markdown(d.get("summary","Geen samenvatting."))
-    if d.get("key_points"):
-        st.subheader("Kernpunten")
-        for p in d["key_points"]:
-            st.markdown(f"- {p}")
+if screen == "📊 Overzicht":
+    totals = mistakes_by_card(user, deck)
+    rows = [{"Woord": c["front"], "Vertaling": c["back"],
+             "Fout": totals.get(str(c["id"]), (0, 0))[0],
+             "Goed": totals.get(str(c["id"]), (0, 0))[1]}
+            for c in cards]
+    rows = [r for r in rows if r["Fout"] or r["Goed"]]
+    if not rows:
+        st.info("Nog niets geoefend in dit deck.")
+    else:
+        rows.sort(key=lambda r: (-r["Fout"], r["Goed"], r["Woord"].casefold()))
+        st.caption("Woorden die je het vaakst fout had staan bovenaan (Woordjes en Stampen samen).")
+        st.dataframe(rows, use_container_width=True, hide_index=True,
+                     height=min(38 + 35 * len(rows), 700))
 
 if screen == "✏️ Kaarten":
-    st.subheader("Kaarten beheren")
+    from vocabulary_ui import render_import
+    render_import(st.session_state.data, save_shared_deck)
 
-    st.markdown("#### Kaartenoverzicht")
-    st.dataframe(
-        [{"Voorkant": card.get("front", ""), "Achterkant": card.get("back", "")}
-         for card in cards],
-        use_container_width=True,
-        hide_index=True,
-        height=min(38 + 35 * max(len(cards), 1), 700)
-    )
-
-    # User-created cards
     with st.expander("➕ Nieuwe kaart maken"):
         new_front = st.text_input("Voorkant / vraag", key="new_front")
         new_back = st.text_area("Achterkant / antwoord", key="new_back")
@@ -499,26 +361,17 @@ if screen == "✏️ Kaarten":
             if not new_front.strip() or not new_back.strip():
                 st.error("Vul zowel de voorkant als de achterkant in.")
             else:
-                ids = {str(c["id"]) for c in cards}
-                n = 1
-                cid = f"user-{n}"
-                while cid in ids:
-                    n += 1
-                    cid = f"user-{n}"
-                cid = "user-" + uuid.uuid4().hex
                 cards.append({
-                    "id": cid,
+                    "id": "user-" + uuid.uuid4().hex,
                     "front": new_front.strip(),
                     "back": new_back.strip(),
                     "tags": [x.strip() for x in new_tags.split(",") if x.strip()],
                     "source": "user"
                 })
-                ensure_progress(user, deck, [cards[-1]])
                 save_shared_deck(next(d for d in st.session_state.data["decks"] if d["name"] == deck))
                 st.success("Kaart toegevoegd.")
                 st.rerun()
 
-    # Edit/delete existing cards
     with st.expander("✏️ Kaarten bewerken of verwijderen"):
         if cards:
             selected_id = st.selectbox("Kies kaart", [str(c["id"]) for c in cards],
@@ -549,27 +402,4 @@ if screen == "✏️ Kaarten":
                     CONN.commit()
                     save_shared_deck(next(d for d in st.session_state.data["decks"] if d["name"] == deck))
                     st.rerun()
-
-if screen == "📊 Voortgang":
-    st.subheader("Voortgang")
-    rows = deck_progress(user, deck, cards)
-    if rows:
-        mastered = sum(r["reps"] >= 4 and r["interval"] >= 14 for r in rows)
-        learning = sum(r["reps"] > 0 and not (r["reps"] >= 4 and r["interval"] >= 14) for r in rows)
-        new = sum(r["reps"] == 0 for r in rows)
-        a,b,c = st.columns(3)
-        a.metric("Nieuw",new); b.metric("In training",learning); c.metric("Beheerst",mastered)
-        st.dataframe([{
-            "kaart": c["front"][:70],
-            "herhalingen": r["reps"],
-            "interval_dagen": round(r["interval"],1),
-            "ease": round(r["ease"],2),
-            "volgende": r["due"]
-        } for c,r in zip(cards,rows)], use_container_width=True, hide_index=True)
-
-st.divider()
-st.caption("StudyFlash Local is een onafhankelijke hobby-/prototype-app en niet verbonden aan Studyflash GmbH.")
-
-if screen == "🌍 Woordjes":
-    from vocabulary_ui import render
-    render(st.session_state.data, deck, user, CONN, save_shared_deck)
+    st.caption("Gebruik | voor alternatieven (één is genoeg) en , voor delen die je allemaal moet geven.")

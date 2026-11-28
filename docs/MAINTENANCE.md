@@ -18,11 +18,10 @@ Or double-click `start_studyflash.bat` once `.venv` exists.
 .venv\Scripts\python.exe -m unittest discover -s . -p "test_*.py" -v
 ```
 
-- Last verified 19 Oct 2026: 6 tests pass on Python 3.13.1, Streamlit 1.66.0,
-  streamlit-hotkeys 0.6.0 (~8 s).
+- Last verified 28 Nov 2026: 8 tests pass (~5 s).
 - `AppTest` tests copy `app.py`, `vocabulary.py` and `vocabulary_ui.py` into a
   temp folder, so they run against a fresh DB and **without**
-  `shared_decks.json` and the example CSV (unless the test writes its own
+  `shared_decks.json` (unless the test writes its own
   `shared_decks.json`). With no bundled files the app shows only the "Demo"
   deck, which is why `test_app_workflow_and_existing_study` expects 2 decks.
 - **If you add a new Python module that the app imports, add it to the copy
@@ -93,11 +92,6 @@ Edit `normalize`/`matches` in `vocabulary.py`, update the caption in
 `test_answer_matching`. The project intentionally avoids fuzzy matching; the
 "Toch goed rekenen" override is the escape hatch.
 
-### Tune the scheduler
-All logic is in `review()` (`app.py`). "Mastered" is defined twice (Overzicht
-and Voortgang) as `reps >= 4 and interval >= 14` — change both or extract a
-helper.
-
 ### Update the bundled decks
 Editing `shared_decks.json` only affects users whose DB has no deck of that
 name yet. To push an update to an existing install, re-import the file via the
@@ -112,16 +106,12 @@ Not bugs that break the app today, but worth knowing before changing nearby code
   2025-12-31; still works in 1.66). `requirements.txt` has `streamlit>=1.40`
   unpinned, so a future release can break `st.button`/`st.dataframe` calls.
   Fix: replace with `width="stretch"` and consider pinning Streamlit.
-- **Dead code**: the `n`/`user-{n}` id loop in both "add card" handlers is
-  immediately overwritten by a uuid; `vocabulary_ui.restart()` is unused;
-  `v_feedback` is set but never non-`None`.
-- **Duplicated "add card" logic** in Leren (quick add) and Kaarten.
-- **N+1 queries** in Leren after Again/Hard: `get_progress` per card. Fine for
-  hundreds of cards; use `deck_progress` if decks get large.
-- **Stampen** shows "Druk op de spatiebalk…" but has no hotkeys.
-- **Woordjes renders after the footer** caption because its branch is placed
-  after `st.divider()` at the end of `app.py`.
-- **Deck rename/delete** is not supported; progress is keyed by deck name.
+- **Dead code**: `v_feedback` is set but never non-`None`.
+- **Paste import** picks `,` as the column separator when the first line has a
+  comma, which clashes with comma-separated required parts. Use `=` or tab.
+- **Deck rename/delete** has no UI; progress is keyed by deck name. To rename,
+  change `shared_decks.json` and add the old → new name to `DECK_RENAMES` in
+  `app.py`; to hide a deck, add it to `REMOVED_DECKS`.
 - **No concurrency control**: two sessions editing the same deck overwrite each
   other (last `save_shared_deck` wins), because each session holds its own
   in-memory copy loaded at session start.

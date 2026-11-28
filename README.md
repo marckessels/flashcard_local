@@ -3,14 +3,12 @@
 Een lokale Streamlit-studieapp geïnspireerd op de zichtbare functies van Studyflash.
 
 ## Wat zit erin?
-- Decks/cursussen
-- Import van ChatGPT-gegenereerde JSON
-- Flashcards
-- Spaced repetition met een eenvoudige SM-2-achtige scheduler
-- Quiz/self-test
-- Samenvatting + kernpunten
+- Decks per vak in uitklapbare mapjes (zijbalk)
+- Woordjes oefenen: flashcards of antwoord typen
+- Stampen (spatiebalk draait de kaart om)
+- Overzicht: woorden die je het vaakst fout had bovenaan
 - Kaarten bewerken, toevoegen en verwijderen
-- Voortgang en mastery
+- Import van ChatGPT-gegenereerde JSON
 - Lokale SQLite-opslag van leerprogressie
 - Export van het studiepakket
 
@@ -139,3 +137,13 @@ Bij de uitslag van een fout typantwoord staat **Toch goed rekenen**. Hiermee cor
 Oefenrondes worden automatisch opgeslagen per gebruiker, deck, richting en oefenvorm. Als een opgeslagen ronde beschikbaar is, kies je **Verdergaan met vorige sessie** of **Helemaal opnieuw beginnen**. Ook tijdens het oefenen kun je opnieuw beginnen. Dat start een ronde met alle woorden; de historische pogingentelling blijft behouden. Gebruik bij hervatten dezelfde gebruikersnaam.
 
 De opslag zit in de lokale SQLite-database. In Streamlit Cloud kan deze verdwijnen bij herdeploy of vervanging van de server; hervatten werkt zolang die database behouden blijft. Voortgang van vóór deze uitbreiding bevat geen opgeslagen woordvolgorde en kan daarom niet als ronde worden hervat.
+
+## Aanpassingen 28 november 2026
+
+- Schermen **Overzicht** (oud), **Leren** en **Samenvatting** en de kaartentabel in **Kaarten** zijn weg. De schermen zijn nu: Woordjes, Stampen, Overzicht, Kaarten.
+- Het nieuwe **Overzicht** toont per deck de woorden die je het vaakst fout had bovenaan (Woordjes en Stampen samen).
+- Decks staan in de zijbalk per vak in een uitklapbaar mapje. Het vak is het deel van de naam vóór ` - ` (bv. `Duits - Lektion 3` → mapje Duits).
+- **Woordjes** is zo leeg mogelijk: richting, oefenvorm en opnieuw beginnen staan onder **⚙️ Instellingen**. Woordenlijsten importeren gaat via **Kaarten**.
+- In **Stampen** draait de spatiebalk de kaart om.
+- Het Latijnse deck en het Engelse voorbeelddeck zijn weg. `bergenzee` heet nu `Aardrijkskunde - Begrippen hoofdstuk 2`; de voortgang verhuist automatisch mee.
+- Antwoordcontrole: `,` scheidt delen die je **allemaal** moet geven (volgorde maakt niet uit), `|` scheidt alternatieven (één is genoeg). Komma en spatie tellen als hetzelfde, een spatie na de komma maakt niet uit, en tekst tussen haakjes mag je weglaten. In het deck Engels - Travel & Home staan meerdere betekenissen nu met komma's, zoals op de woordenlijst.

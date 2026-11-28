@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 import uuid
-import hashlib
+import itertools
 
 
 def normalize(value, ignore_accents=False):
@@ -18,10 +18,52 @@ def normalize(value, ignore_accents=False):
     return value
 
 
+def split_parts(value):
+    """Split on commas outside parentheses: 'a (x, y), b' -> ['a (x, y)', 'b']."""
+    parts, depth, current = [], 0, ''
+    for char in value:
+        depth += (char == '(') - (char == ')')
+        if char == ',' and depth <= 0:
+            parts.append(current)
+            current = ''
+        else:
+            current += char
+    parts.append(current)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _variants(part):
+    """A part as written, without its (...) groups, and with only the brackets removed."""
+    without = re.sub(r'\s*\([^)]*\)\s*', ' ', part)
+    unbracketed = part.replace('(', '').replace(')', '')
+    return {v for v in (part, without, unbracketed) if v.strip()}
+
+
+def _canonical(value, ignore_accents):
+    # A comma counts as a space, so 'a,b', 'a, b' and 'a b' are all the same.
+    return ' '.join(normalize(value, ignore_accents).replace(',', ' ').split())
+
+
 def matches(answer, expected, ignore_accents=False):
-    actual = normalize(answer, ignore_accents)
-    return bool(actual) and any(actual == normalize(x, ignore_accents)
-                               for x in expected.split('|') if x.strip())
+    """`|` separates alternatives (one is enough); `,` separates parts that are
+    all required, in any order. A part's (...) text is optional."""
+    actual = _canonical(answer, ignore_accents)
+    if not actual:
+        return False
+    for alternative in expected.split('|'):
+        parts = split_parts(alternative)
+        if not parts:
+            continue
+        orders = itertools.permutations(parts) if len(parts) <= 5 else [parts]
+        for order in orders:
+            for combo in itertools.product(*(_variants(p) for p in order)):
+                if actual == _canonical(' '.join(combo), ignore_accents):
+                    return True
+    return False
+
+
+def display_answer(expected):
+    return ' of '.join(x.strip() for x in expected.split('|') if x.strip())
 
 
 def parse_pairs(text, kind='paste'):
@@ -73,27 +115,3 @@ def make_deck(name, cards, source_language='NL', target_language='EN'):
     return {'name': name.strip(), 'kind': 'vocabulary',
             'source_language': source_language.strip(), 'target_language': target_language.strip(),
             'cards': cards, 'description': 'Woordenlijst', 'summary': ''}
-
-
-def load_example_csv(path):
-    """Load the bundled English/Dutch list with stable progress identifiers."""
-    with path.open(encoding='utf-8-sig', newline='') as handle:
-        reader = csv.DictReader(handle)
-        if not {'Engels', 'Nederlands'}.issubset(reader.fieldnames or []):
-            raise ValueError('Voorbeeldwoordenlijst mist Engels/Nederlands-kolommen.')
-        cards = []
-        seen = set()
-        for number, row in enumerate(reader, 2):
-            en, nl = row['Engels'].strip(), row['Nederlands'].strip()
-            if not en or not nl:
-                raise ValueError(f'Voorbeeldwoordenlijst: leeg woord op regel {number}.')
-            cid = 'example-en-nl-' + hashlib.sha256(json.dumps([en, nl], ensure_ascii=False).encode('utf-8')).hexdigest()[:24]
-            if cid in seen:
-                continue
-            seen.add(cid)
-            cards.append({'id': cid, 'front': en, 'back': nl,
-                          'tags': [f"Foto {row['Foto']}"] if row.get('Foto') else [],
-                          'source': path.name})
-    deck = make_deck('Engels - Nederlands (voorbeeld)', cards, 'EN', 'NL')
-    deck['description'] = 'Voorbeeldwoordenlijst uit engels_nederlands_woordjes.csv'
-    return deck

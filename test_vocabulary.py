@@ -37,6 +37,21 @@ class VocabularyTests(unittest.TestCase):
         self.assertFalse(matches('bkie', 'bike'))
         self.assertFalse(matches('', 'bike'))
 
+    def test_all_parts_required(self):
+        expected = 'in het buitenland, naar het buitenland'
+        self.assertFalse(matches('in het buitenland', expected))
+        for answer in ['in het buitenland, naar het buitenland', 'naar het buitenland,in het buitenland',
+                       'in het buitenland naar het buitenland', 'in het buitenland ,  naar het buitenland']:
+            self.assertTrue(matches(answer, expected), answer)
+        self.assertTrue(matches('die Hunde, der Hund', 'der Hund, die Hunde'))
+        self.assertFalse(matches('der Hund', 'der Hund, die Hunde'))
+        # Text in brackets is optional; commas inside brackets do not split.
+        self.assertTrue(matches('to forget', 'to forget (forgot - forgotten)'))
+        self.assertTrue(matches('to forget (forgot - forgotten)', 'to forget (forgot - forgotten)'))
+        self.assertTrue(matches('is', '(hij, zij, het, er) is | bestaat'))
+        self.assertTrue(matches('de balpen', 'de (bal)pen'))
+        self.assertTrue(matches('the Mediterranean Sea', 'the Mediterranean (Sea)'))
+
     def test_app_workflow_and_existing_study(self):
         from streamlit.testing.v1 import AppTest
         root = Path(__file__).parent
@@ -47,19 +62,17 @@ class VocabularyTests(unittest.TestCase):
             at = AppTest.from_file(str(folder / 'app.py'), default_timeout=20).run()
             self.assertFalse(at.exception)
             self.assertFalse(any(b.key == 'v_import' for b in at.button))
-            at.radio(key='screen').set_value('🧠 Leren').run()
-            # Existing flashcards and review scheduling still work.
-            next(b for b in at.button if b.label == 'Toon antwoord').click().run()
-            self.assertFalse(at.exception)
-            next(b for b in at.button if b.label == 'Good').click().run()
-            self.assertFalse(at.exception)
+            for screen in ('📝 Stampen', '📊 Overzicht'):
+                at.radio(key='screen').set_value(screen).run()
+                self.assertFalse(at.exception)
             # Create a vocabulary deck without replacing the study deck.
-            at.radio(key='screen').set_value('🌍 Woordjes').run()
+            at.radio(key='screen').set_value('✏️ Kaarten').run()
             at.text_input(key='v_name').set_value('Testwoorden')
             at.text_area(key='v_paste').set_value('fiets=bicycle | bike')
             at.button(key='v_import').click().run()
             self.assertFalse(at.exception)
             self.assertEqual(len(at.session_state.data['decks']), 2)
+            at.radio(key='screen').set_value('🌍 Woordjes').run()
             at.radio(key='v_mode').set_value('Antwoord typen').run()
             next(x for x in at.text_input if x.label == 'Jouw vertaling').set_value('wrong')
             next(b for b in at.button if b.label == 'Controleer antwoord').click().run()
@@ -86,13 +99,16 @@ class VocabularyTests(unittest.TestCase):
             conn = sqlite3.connect(folder / 'studyflash_local.db')
             self.assertEqual(conn.execute('SELECT attempts,correct FROM vocabulary_progress WHERE direction=0').fetchone(), (2,1))
             self.assertEqual(conn.execute('SELECT attempts,correct FROM vocabulary_progress WHERE direction=1').fetchone(), (2,2))
-            self.assertEqual(conn.execute('SELECT MAX(reps) FROM progress WHERE deck="Demo"').fetchone()[0], 1)
             conn.close()
             # Data persists after a new session.
             fresh = AppTest.from_file(str(folder / 'app.py'), default_timeout=20).run()
             self.assertFalse(fresh.exception)
             self.assertEqual(len(fresh.session_state.data['decks']), 2)
-            fresh.selectbox[0].set_value('Testwoorden').run()
+            fresh.button(key='deck_Testwoorden').click().run()
+            self.assertEqual(fresh.session_state.deck, 'Testwoorden')
+            fresh.radio(key='screen').set_value('📊 Overzicht').run()
+            self.assertFalse(fresh.exception)
+            self.assertEqual(fresh.dataframe[0].value.iloc[0]['Fout'], 1)
             fresh.radio(key='screen').set_value('✏️ Kaarten').run()
             fresh.text_input(key='new_front').set_value('huis')
             fresh.text_area(key='new_back').set_value('house')
@@ -123,7 +139,7 @@ class VocabularyTests(unittest.TestCase):
             at.radio(key='screen').set_value('🌍 Woordjes').run()
             at.radio(key='v_mode').set_value('Antwoord typen').run()
             self.assertFalse(at.exception)
-            self.assertLess(len(at.text_input) + len(at.text_area) + len(at.button), 15)
+            self.assertLess(len(at.text_input) + len(at.text_area) + len(at.button), 20)
 
             # A vocabulary answer must not touch the regular study tables.
             statements = []
@@ -136,7 +152,7 @@ class VocabularyTests(unittest.TestCase):
             at.radio(key='screen').set_value('✏️ Kaarten').run()
             self.assertFalse(at.exception)
             self.assertEqual(sum(x.label == 'Voorkant' for x in at.text_input), 1)
-            self.assertLess(len(at.text_input) + len(at.text_area) + len(at.button), 15)
+            self.assertLess(len(at.text_input) + len(at.text_area) + len(at.button), 20)
 
     def test_override_resume_and_restart(self):
         from streamlit.testing.v1 import AppTest
@@ -174,6 +190,44 @@ class VocabularyTests(unittest.TestCase):
             self.assertFalse(fresh.exception)
             self.assertEqual(len(fresh.session_state.v_queue), 2)
             self.assertIsNone(fresh.session_state.v_last_answer)
+
+    def test_folders_stampen_and_deck_rename(self):
+        from streamlit.testing.v1 import AppTest
+        root = Path(__file__).parent
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            folder = Path(folder)
+            for name in ('app.py', 'vocabulary.py', 'vocabulary_ui.py'):
+                shutil.copy(root / name, folder / name)
+            decks = [make_deck('Duits - Lektion 3', parse_pairs('hond=Hund')),
+                     make_deck('Duits - Lektion 6', parse_pairs('kat=Katze')),
+                     make_deck('Latijn - Castor et Pollux 6', parse_pairs('amare=houden van')),
+                     make_deck('Aardrijkskunde - Begrippen hoofdstuk 2', parse_pairs('bergdal=valley'))]
+            (folder / 'shared_decks.json').write_text(json.dumps({'decks': decks}), encoding='utf-8')
+            # An old database still knows the deck under its previous name.
+            conn = sqlite3.connect(folder / 'studyflash_local.db')
+            conn.execute('CREATE TABLE stamp_progress(user TEXT NOT NULL, deck TEXT NOT NULL, card_id TEXT NOT NULL, correct INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user, deck, card_id))')
+            conn.execute('INSERT INTO stamp_progress VALUES(?,?,?,1)', ('dochter', 'bergenzee', 'x'))
+            conn.commit()
+            conn.close()
+            at = AppTest.from_file(str(folder / 'app.py'), default_timeout=20).run()
+            self.assertFalse(at.exception)
+            names = [d['name'] for d in at.session_state.data['decks']]
+            self.assertNotIn('Latijn - Castor et Pollux 6', names)
+            self.assertEqual([e.label for e in at.sidebar.expander if e.label.startswith('📁')],
+                             ['📁 Aardrijkskunde', '📁 Duits'])
+            self.assertEqual(at.button(key='deck_Duits - Lektion 6').label, 'Lektion 6')
+            row = at.session_state.db_connection.execute(
+                "SELECT deck FROM stamp_progress WHERE card_id='x'").fetchone()
+            self.assertEqual(row[0], 'Aardrijkskunde - Begrippen hoofdstuk 2')
+            at.button(key='deck_Duits - Lektion 6').click().run()
+            at.radio(key='screen').set_value('📝 Stampen').run()
+            self.assertFalse(at.exception)
+            next(b for b in at.button if b.label.startswith('Toon antwoord')).click().run()
+            next(b for b in at.button if b.label == '✗ Fout').click().run()
+            self.assertFalse(at.exception)
+            at.radio(key='screen').set_value('📊 Overzicht').run()
+            self.assertEqual(at.dataframe[0].value.iloc[0]['Woord'], 'kat')
+            self.assertEqual(at.dataframe[0].value.iloc[0]['Fout'], 1)
 
 
 if __name__ == '__main__':

@@ -32,8 +32,11 @@ stop en vraag het na vóór je iets toevoegt.
    precies zoals ze er staan (spelling, lidwoorden, meervouden, accenten).
    - `front` = Nederlands, `back` = de vreemde taal (zoals in de bestaande decks),
      tenzij de gebruiker iets anders zegt.
-   - Meerdere goede antwoorden/varianten: scheid met ` | `
-     (bv. `"front": "tas | zak"`). Nooit een leeg deel rond `|`.
+   - Staan er op de lijst meerdere betekenissen (bv. `tas, zak`), neem ze
+     over met `, `: de app eist dan **alle** delen (volgorde vrij). Gebruik
+     ` | ` alleen voor echte alternatieven waarvan één genoeg is; verzin zelf
+     geen extra varianten. Nooit een leeg deel rond `|` of `,`.
+   - Decknaam `Vak - Hoofdstuk`: het deel vóór ` - ` wordt het mapje in de app.
    - Duitse zelfstandige naamwoorden: `der Hund, die Hunde` (lidwoord +
      meervoud als dat op de lijst staat).
    - Onleesbaar of twijfelachtig woord? Niet gokken: zet het in je eindbericht.
