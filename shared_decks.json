@@ -246,7 +246,7 @@
       "source_language": "Betekenis",
       "target_language": "Begrip",
       "description": "Woordenlijst",
-      "summary": "42 gemarkeerde aardrijkskundebegrippen (Finish, p. 32-33): omschrijving -> begrip.",
+      "summary": "62 gemarkeerde aardrijkskundebegrippen (Finish, p. 32-33 + rivieren): omschrijving -> begrip.",
       "cards": [
         {"id": "bergenzee-001", "front": "Dunne laag gesteente aan de buitenkant van de aarde, met een dikte van gemiddeld 7 km onder oceanen en 30 km onder continenten.", "back": "aardkorst", "tags": [], "source": "user"},
         {"id": "bergenzee-002", "front": "Het eerste stuk van een rivier, dicht bij de bron.", "back": "bovenloop", "tags": [], "source": "user"},
@@ -289,7 +289,27 @@
         {"id": "bergenzee-039", "front": "Dal dat de vorm van een V heeft en is ontstaan door de uitschurende werking van een rivier.", "back": "V-dal", "tags": [], "source": "user"},
         {"id": "bergenzee-040", "front": "Het uiteenvallen van gesteente onder invloed van weer en plantengroei.", "back": "verwering", "tags": [], "source": "user"},
         {"id": "bergenzee-041", "front": "Puin dat ontstaat bij verwering.", "back": "verweringsmateriaal", "tags": [], "source": "user"},
-        {"id": "bergenzee-042", "front": "Gletsjerpuin aan de zijkant van een gletsjer.", "back": "zijmorene", "tags": [], "source": "user"}
+        {"id": "bergenzee-042", "front": "Gletsjerpuin aan de zijkant van een gletsjer.", "back": "zijmorene", "tags": [], "source": "user"},
+        {"id": "bergenzee-043", "front": "Het laatste stuk van een rivier, dicht bij de zee.", "back": "benedenloop", "tags": [], "source": "user"},
+        {"id": "bergenzee-044", "front": "De hoeveelheid water die op een bepaald punt door de rivier stroomt, uitgedrukt in m³ per seconde.", "back": "debiet", "tags": [], "source": "user"},
+        {"id": "bergenzee-045", "front": "Gebied vlak voor de monding, waar de rivier zich vertakt in veel rivierlopen.", "back": "delta", "tags": [], "source": "user"},
+        {"id": "bergenzee-046", "front": "Doorsnede die laat zien hoe diep en breed een rivier is.", "back": "dwarsprofiel", "tags": [], "source": "user"},
+        {"id": "bergenzee-047", "front": "Meer dat is gevormd door de afsnijding van een meander van een rivier.", "back": "hoefijzermeer", "tags": [], "source": "user"},
+        {"id": "bergenzee-048", "front": "Een langs een breukvlak liggend deel van het aardoppervlak dat minder naar beneden is gezakt dan de slenk.", "back": "horst", "tags": [], "source": "user"},
+        {"id": "bergenzee-049", "front": "Het wegzakken van water in de grond.", "back": "infiltratie", "tags": [], "source": "user"},
+        {"id": "bergenzee-050", "front": "Doorsnede van een rivier van bron tot monding.", "back": "lengteprofiel", "tags": [], "source": "user"},
+        {"id": "bergenzee-051", "front": "Natuurlijke bocht in een rivier.", "back": "meander", "tags": [], "source": "user"},
+        {"id": "bergenzee-052", "front": "Deel van de rivier tussen de boven- en de benedenloop in.", "back": "middenloop", "tags": [], "source": "user"},
+        {"id": "bergenzee-053", "front": "Rivier die helemaal afhankelijk is van regenwater.", "back": "regenrivier", "tags": [], "source": "user"},
+        {"id": "bergenzee-054", "front": "Schommelingen in de waterafvoer van een rivier in de loop van een jaar.", "back": "regiem", "tags": [], "source": "user"},
+        {"id": "bergenzee-055", "front": "Een natuurlijke waterloop die water afvoert uit een gebied.", "back": "rivier", "tags": [], "source": "user"},
+        {"id": "bergenzee-056", "front": "Een langs een breukvlak omlaag gezakt deel van de aardkorst.", "back": "slenk", "tags": [], "source": "user"},
+        {"id": "bergenzee-057", "front": "Het gebied dat afwatert op de hoofdrivier van een stroomstelsel.", "back": "stroomgebied", "tags": [], "source": "user"},
+        {"id": "bergenzee-058", "front": "Rivier met alle zijrivieren en vertakkingen die deel uitmaken van hetzelfde stroomgebied.", "back": "stroomstelsel", "tags": [], "source": "user"},
+        {"id": "bergenzee-059", "front": "Het verval per kilometer.", "back": "verhang", "tags": [], "source": "user"},
+        {"id": "bergenzee-060", "front": "Tijd die verstrijkt tussen het tijdstip waarop de neerslag ergens in het stroomgebied valt en het moment waarop het waterpeil in de rivier gaat stijgen.", "back": "vertragingstijd", "tags": [], "source": "user"},
+        {"id": "bergenzee-061", "front": "Hoogteverschil tussen twee plaatsen aan een rivier.", "back": "verval", "tags": [], "source": "user"},
+        {"id": "bergenzee-062", "front": "Grens tussen twee stroomgebieden.", "back": "waterscheiding", "tags": [], "source": "user"}
       ]
     },
     {
