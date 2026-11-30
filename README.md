@@ -147,3 +147,9 @@ De opslag zit in de lokale SQLite-database. In Streamlit Cloud kan deze verdwijn
 - In **Stampen** draait de spatiebalk de kaart om.
 - Het Latijnse deck en het Engelse voorbeelddeck zijn weg. `bergenzee` heet nu `Aardrijkskunde - Begrippen hoofdstuk 2`; de voortgang verhuist automatisch mee.
 - Antwoordcontrole: `,` scheidt delen die je **allemaal** moet geven (volgorde maakt niet uit), `|` scheidt alternatieven (één is genoeg). Komma en spatie tellen als hetzelfde, een spatie na de komma maakt niet uit, en tekst tussen haakjes mag je weglaten. In het deck Engels - Travel & Home staan meerdere betekenissen nu met komma's, zoals op de woordenlijst.
+
+## Decks mixen (30 november 2026)
+
+- Zet in een mapje in de zijbalk **🔀 Mixen** aan, vink twee of meer decks aan en klik **Oefen … decks samen**. De woorden komen dan door elkaar in Woordjes, Stampen en Overzicht (met een kolom Deck).
+- De voortgang telt gewoon mee voor elk deck afzonderlijk. Een gemixte oefenronde wordt apart bewaard, zodat je later kunt verdergaan met dezelfde mix.
+- Kaarten bewerken kan alleen in één deck: klik (met Mixen uit) op een deck om de mix te stoppen.

@@ -229,6 +229,61 @@ class VocabularyTests(unittest.TestCase):
             self.assertEqual(at.dataframe[0].value.iloc[0]['Woord'], 'kat')
             self.assertEqual(at.dataframe[0].value.iloc[0]['Fout'], 1)
 
+    def test_mix_decks_in_folder(self):
+        from streamlit.testing.v1 import AppTest
+        root = Path(__file__).parent
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            folder = Path(folder)
+            for name in ('app.py', 'vocabulary.py', 'vocabulary_ui.py'):
+                shutil.copy(root / name, folder / name)
+            decks = [make_deck('Engels - House', parse_pairs('huis=house')),
+                     make_deck('Engels - Traffic', parse_pairs('weg=road')),
+                     make_deck('Engels - Food', parse_pairs('vis=fish'))]
+            (folder / 'shared_decks.json').write_text(json.dumps({'decks': decks}), encoding='utf-8')
+            at = AppTest.from_file(str(folder / 'app.py'), default_timeout=20).run()
+            at.toggle(key='mixmode_Engels').set_value(True).run()
+            self.assertTrue(at.button(key='mixstart_Engels').disabled)
+            at.checkbox(key='mix_Engels - House').check()
+            at.checkbox(key='mix_Engels - Traffic').check().run()
+            at.button(key='mixstart_Engels').click().run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.session_state.mix, ['Engels - House', 'Engels - Traffic'])
+            # Woordjes asks the words of both decks and stores answers on the real deck.
+            at.radio(key='screen').set_value('🌍 Woordjes').run()
+            at.radio(key='v_mode').set_value('Antwoord typen').run()
+            self.assertEqual(len(at.session_state.v_queue), 2)
+            at.text_input(key='v_input').set_value('wrong')
+            next(b for b in at.button if b.label == 'Controleer antwoord').click().run()
+            at.button(key='v_override').click().run()
+            self.assertFalse(at.exception)
+            conn = at.session_state.db_connection
+            rows = conn.execute('SELECT deck, card_id, attempts, correct FROM vocabulary_progress').fetchall()
+            self.assertEqual(len(rows), 1)
+            real = {d['name']: d['cards'][0]['id'] for d in decks}
+            self.assertIn(rows[0][0], ('Engels - House', 'Engels - Traffic'))
+            self.assertEqual((rows[0][1], rows[0][2], rows[0][3]), (real[rows[0][0]], 1, 1))
+            # Stampen and Overzicht work per real deck too.
+            at.radio(key='screen').set_value('📝 Stampen').run()
+            self.assertIn('Nog 2 van 2', [c.value for c in at.caption])
+            next(b for b in at.button if b.label.startswith('Toon antwoord')).click().run()
+            next(b for b in at.button if b.label == '✗ Fout').click().run()
+            self.assertFalse(at.exception)
+            stamp_decks = {r[0] for r in conn.execute('SELECT deck FROM stamp_progress')}
+            self.assertEqual(stamp_decks, {'Engels - House', 'Engels - Traffic'})
+            at.radio(key='screen').set_value('📊 Overzicht').run()
+            self.assertFalse(at.exception)
+            self.assertEqual(set(at.dataframe[0].value['Deck']), {'House', 'Traffic'})
+            # Cards cannot be edited in a mix; no virtual deck is ever saved.
+            at.radio(key='screen').set_value('✏️ Kaarten').run()
+            self.assertFalse(at.exception)
+            self.assertFalse(any(x.key == 'new_front' for x in at.text_input))
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM shared_decks').fetchone()[0], 0)
+            # Picking a single deck ends the mix.
+            at.toggle(key='mixmode_Engels').set_value(False).run()
+            at.button(key='deck_Engels - Food').click().run()
+            self.assertEqual(at.session_state.mix, [])
+            self.assertEqual(at.session_state.deck, 'Engels - Food')
+
 
 if __name__ == '__main__':
     unittest.main()

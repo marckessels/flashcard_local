@@ -77,6 +77,14 @@ Every interaction reruns `app.py` top to bottom. Consequences used throughout:
   `der Hund, die Hunde`). Text in `(...)` is optional.
 - **Subject folder**: the part of the deck name before ` - ` (`Duits - Lektion 3`
   → Duits); names without it go to "Overig".
+- **Mix** (virtual deck): decks ticked in one folder (`🔀 Mixen` toggle) are
+  practised together. `st.session_state.mix` holds their names;
+  `vocabulary.mix_deck()` builds an in-memory deck named `🔀 <subject>: A + B`
+  whose card ids are `<real deck>\x1f<real id>` (`MIX_SEP`). It is never saved
+  and never in `data["decks"]`. Every progress write/read resolves ids with
+  `split_card_id()` (and `ids_by_real_deck()` in `app.py`), so progress always
+  lands on the real deck. Only `vocabulary_rounds` uses the mix name, so a mix
+  has its own resumable round. Kaarten refuses editing while a mix is active.
 
 ### SQLite tables
 
@@ -174,6 +182,7 @@ may come in any order; `(...)` text optional. No fuzzy matching, by design.
 | Prefix / key | Owner |
 |---|---|
 | `db_connection`, `data`, `user`, `deck`, `pending_deck`, `screen`, `last_imported_upload` | app shell |
+| `mix`, `mixmode_<subject>`, `mix_<deck>`, `mixstart_<subject>` | sidebar deck mixing |
 | `stamp_queue`, `stamp_marker`, `stamp_reveal` | Stampen |
 | `new_*`, `edit_card_*`, `f…/b…/t…/s…/d…` | Kaarten |
 | `v_*` | Woordjes (`v_queue`, `v_turn`, `v_context`, `v_marker`, `v_ready`, `v_last_answer`, `v_last_cid`, `v_known`, `v_input`, `v_reveal`, `v_empty`, `v_feedback`, widget keys) |

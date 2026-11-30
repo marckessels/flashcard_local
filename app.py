@@ -5,6 +5,7 @@ import json, csv, io, sqlite3, hashlib, random
 import uuid
 from datetime import datetime, date
 from pathlib import Path
+from vocabulary import mix_deck, split_card_id
 
 DB = str(Path(__file__).with_name("studyflash_local.db"))
 DEFAULT_USER = "dochter"
@@ -94,39 +95,58 @@ if "db_connection" not in st.session_state:
     st.session_state.db_connection = init_db()
 CONN = st.session_state.db_connection
 
-def ensure_stamp_progress(user, deck, cards):
+# Card ids of a mixed deck point to their real deck (split_card_id), so all
+# progress below is stored per real deck, also when practising a mix.
+def ids_by_real_deck(deck, cards):
+    """real deck -> {real card id: card id as used in `cards`}."""
+    grouped = {}
     for card in cards:
-        CONN.execute("""INSERT OR IGNORE INTO stamp_progress(user, deck, card_id, correct)
-                        VALUES(?,?,?,0)""", (user, deck, str(card["id"])))
+        real_deck, real_id = split_card_id(deck, card["id"])
+        grouped.setdefault(real_deck, {})[real_id] = str(card["id"])
+    return grouped
+
+def ensure_stamp_progress(user, deck, cards):
+    for real_deck, ids in ids_by_real_deck(deck, cards).items():
+        CONN.executemany("""INSERT OR IGNORE INTO stamp_progress(user, deck, card_id, correct)
+                            VALUES(?,?,?,0)""", [(user, real_deck, cid) for cid in ids])
     CONN.commit()
 
-def remaining_stamp_ids(user, deck):
-    return [row["card_id"] for row in CONN.execute(
-        "SELECT card_id FROM stamp_progress WHERE user=? AND deck=? AND correct=0",
-        (user, deck))]
+def remaining_stamp_ids(user, deck, cards):
+    remaining = []
+    for real_deck, ids in ids_by_real_deck(deck, cards).items():
+        remaining += [ids[row["card_id"]] for row in CONN.execute(
+            "SELECT card_id FROM stamp_progress WHERE user=? AND deck=? AND correct=0",
+            (user, real_deck)) if row["card_id"] in ids]
+    return remaining
 
 def mark_stamp(user, deck, card_id, correct):
+    real_deck, real_id = split_card_id(deck, card_id)
     CONN.execute("""UPDATE stamp_progress SET correct=?, wrong=wrong+?
                     WHERE user=? AND deck=? AND card_id=?""",
-                 (1 if correct else 0, 0 if correct else 1, user, deck, str(card_id)))
+                 (1 if correct else 0, 0 if correct else 1, user, real_deck, real_id))
     CONN.commit()
 
-def reset_stamp(user, deck):
-    CONN.execute("UPDATE stamp_progress SET correct=0 WHERE user=? AND deck=?", (user, deck))
+def reset_stamp(user, deck, cards):
+    for real_deck in ids_by_real_deck(deck, cards):
+        CONN.execute("UPDATE stamp_progress SET correct=0 WHERE user=? AND deck=?", (user, real_deck))
     CONN.commit()
 
-def mistakes_by_card(user, deck):
+def mistakes_by_card(user, deck, cards):
     """card_id -> (wrong, right), summed over Woordjes (both directions) and Stampen."""
     totals = {}
-    if CONN.execute("SELECT name FROM sqlite_master WHERE name='vocabulary_progress'").fetchone():
-        for row in CONN.execute("""SELECT card_id, SUM(attempts), SUM(correct) FROM vocabulary_progress
-                                   WHERE user=? AND deck=? GROUP BY card_id""", (user, deck)):
-            attempts, correct = row[1] or 0, row[2] or 0
-            totals[row[0]] = (max(attempts - correct, 0), correct)
-    for row in CONN.execute("SELECT card_id, wrong FROM stamp_progress WHERE user=? AND deck=?",
-                            (user, deck)):
-        wrong, right = totals.get(row[0], (0, 0))
-        totals[row[0]] = (wrong + (row[1] or 0), right)
+    has_vocabulary = CONN.execute("SELECT name FROM sqlite_master WHERE name='vocabulary_progress'").fetchone()
+    for real_deck, ids in ids_by_real_deck(deck, cards).items():
+        if has_vocabulary:
+            for row in CONN.execute("""SELECT card_id, SUM(attempts), SUM(correct) FROM vocabulary_progress
+                                       WHERE user=? AND deck=? GROUP BY card_id""", (user, real_deck)):
+                if row[0] in ids:
+                    attempts, correct = row[1] or 0, row[2] or 0
+                    totals[ids[row[0]]] = (max(attempts - correct, 0), correct)
+        for row in CONN.execute("SELECT card_id, wrong FROM stamp_progress WHERE user=? AND deck=?",
+                                (user, real_deck)):
+            if row[0] in ids:
+                wrong, right = totals.get(ids[row[0]], (0, 0))
+                totals[ids[row[0]]] = (wrong + (row[1] or 0), right)
     return totals
 
 def load_package(upload):
@@ -182,12 +202,6 @@ def save_shared_package(data):
     for deck_data in data.get("decks", []):
         save_shared_deck(deck_data)
 
-def cards_for(deck):
-    for d in st.session_state.data["decks"]:
-        if d["name"] == deck:
-            return d.get("cards", [])
-    return []
-
 def current_deck():
     names = [d["name"] for d in st.session_state.data["decks"]]
     if not names:
@@ -203,6 +217,19 @@ def subject_of(name):
 
 def select_deck(name):
     st.session_state.deck = name
+    st.session_state.mix = []
+
+def start_mix(names):
+    """Practise the decks ticked in one folder together."""
+    picked = [name for name in names if st.session_state.get(f"mix_{name}")]
+    if len(picked) >= 2:
+        st.session_state.mix = picked
+
+def current_mix():
+    """Names of the decks being practised together, or [] for a single deck."""
+    names = {d["name"] for d in st.session_state.data["decks"]}
+    mix = [name for name in st.session_state.get("mix", []) if name in names]
+    return mix if len(mix) >= 2 else []
 
 def default_package():
     if BUNDLED_PACKAGE.exists():
@@ -233,23 +260,36 @@ if "data" not in st.session_state:
 
 if "pending_deck" in st.session_state:
     st.session_state.deck = st.session_state.pop("pending_deck")
+    st.session_state.mix = []
 
 with st.sidebar:
     user = st.text_input("Gebruiker", value=st.session_state.get("user", DEFAULT_USER)).strip()
     user = user or DEFAULT_USER
     st.session_state.user = user
     deck = current_deck()
+    mix = current_mix()
     subjects = {}
     for d in st.session_state.data["decks"]:
         subject, title = subject_of(d["name"])
         subjects.setdefault(subject, []).append((d["name"], title))
     for subject in sorted(subjects, key=lambda s: (s == OTHER_SUBJECT, s.casefold())):
         decks_in_subject = subjects[subject]
-        with st.expander(f"📁 {subject}", expanded=any(name == deck for name, _ in decks_in_subject)):
-            for name, title in decks_in_subject:
-                st.button(title, key=f"deck_{name}", on_click=select_deck, args=(name,),
-                          type="primary" if name == deck else "secondary",
-                          use_container_width=True)
+        names_in_subject = [name for name, _ in decks_in_subject]
+        open_folder = deck in names_in_subject or any(name in names_in_subject for name in mix)
+        with st.expander(f"📁 {subject}", expanded=open_folder):
+            mixing = len(decks_in_subject) >= 2 and st.toggle("🔀 Mixen", key=f"mixmode_{subject}",
+                                                             help="Vink decks aan om ze samen te oefenen.")
+            if mixing:
+                picked = [name for name, title in decks_in_subject
+                          if st.checkbox(title, value=name in mix, key=f"mix_{name}")]
+                st.button(f"Oefen {len(picked)} decks samen", key=f"mixstart_{subject}",
+                          on_click=start_mix, args=(names_in_subject,), disabled=len(picked) < 2,
+                          type="primary", use_container_width=True)
+            else:
+                for name, title in decks_in_subject:
+                    st.button(title, key=f"deck_{name}", on_click=select_deck, args=(name,),
+                              type="primary" if name == deck and not mix else "secondary",
+                              use_container_width=True)
     st.divider()
     with st.expander("📦 Importeren en exporteren"):
         up = st.file_uploader("Importeer ChatGPT-pakket", type=["json","csv"])
@@ -262,6 +302,7 @@ with st.sidebar:
                     st.session_state.data = default_package()
                     names = [d["name"] for d in imported_data["decks"]]
                     st.session_state.deck = names[0] if names else None
+                    st.session_state.mix = []
                     st.session_state.last_imported_upload = upload_key
                     st.success("Pakket geïmporteerd.")
                 except Exception as e:
@@ -276,25 +317,34 @@ deck = current_deck()
 if not deck:
     st.warning("Geen deck gevonden.")
     st.stop()
-cards = cards_for(deck)
+mix = current_mix()
+if mix:
+    subject = subject_of(mix[0])[0]
+    current = mix_deck(f"🔀 {subject}: " + " + ".join(subject_of(name)[1] for name in mix),
+                       [d for name in mix for d in st.session_state.data["decks"] if d["name"] == name])
+    deck = current["name"]
+    st.caption(f"{deck} — {len(current['cards'])} woorden door elkaar")
+else:
+    current = next(d for d in st.session_state.data["decks"] if d["name"] == deck)
+cards = current.get("cards", [])
 screen = st.radio("Scherm", ["🌍 Woordjes","📝 Stampen","📊 Overzicht","✏️ Kaarten"],
                   horizontal=True, key="screen", label_visibility="collapsed")
 
 if screen == "🌍 Woordjes":
     from vocabulary_ui import render
-    render(st.session_state.data, deck, user, CONN, save_shared_deck)
+    render(current, user, CONN, save_shared_deck)
 
 if screen == "📝 Stampen":
     ensure_stamp_progress(user, deck, cards)
     stamp_marker = f"{user}:{deck}"
     if st.session_state.get("stamp_marker") != stamp_marker:
-        stamp_queue = remaining_stamp_ids(user, deck)
+        stamp_queue = remaining_stamp_ids(user, deck, cards)
         random.shuffle(stamp_queue)
         st.session_state.stamp_queue = stamp_queue
         st.session_state.stamp_marker = stamp_marker
         st.session_state.stamp_reveal = False
     valid_stamp_ids = {str(c["id"]) for c in cards}
-    remaining_ids = set(remaining_stamp_ids(user, deck)) & valid_stamp_ids
+    remaining_ids = set(remaining_stamp_ids(user, deck, cards)) & valid_stamp_ids
     stamp_queue = [cid for cid in st.session_state.get("stamp_queue", []) if cid in remaining_ids]
     for cid in remaining_ids:
         if cid not in stamp_queue:
@@ -303,7 +353,7 @@ if screen == "📝 Stampen":
     if not stamp_queue:
         st.success(f"🎉 Stampen klaar: alle {len(cards)} kaarten zijn juist beantwoord.")
         if st.button("Opnieuw stampen"):
-            reset_stamp(user, deck)
+            reset_stamp(user, deck, cards)
             st.session_state.stamp_marker = None
             st.rerun()
     else:
@@ -335,10 +385,11 @@ if screen == "📝 Stampen":
                 st.rerun()
 
 if screen == "📊 Overzicht":
-    totals = mistakes_by_card(user, deck)
+    totals = mistakes_by_card(user, deck, cards)
     rows = [{"Woord": c["front"], "Vertaling": c["back"],
              "Fout": totals.get(str(c["id"]), (0, 0))[0],
              "Goed": totals.get(str(c["id"]), (0, 0))[1]}
+            | ({"Deck": subject_of(split_card_id(deck, c["id"])[0])[1]} if mix else {})
             for c in cards]
     rows = [r for r in rows if r["Fout"] or r["Goed"]]
     if not rows:
@@ -352,6 +403,9 @@ if screen == "📊 Overzicht":
 if screen == "✏️ Kaarten":
     from vocabulary_ui import render_import
     render_import(st.session_state.data, save_shared_deck)
+    if mix:
+        st.info("Je oefent nu een mix van decks. Kies één deck in de zijbalk om kaarten te maken of te bewerken.")
+        st.stop()
 
     with st.expander("➕ Nieuwe kaart maken"):
         new_front = st.text_input("Voorkant / vraag", key="new_front")

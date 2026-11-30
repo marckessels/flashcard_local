@@ -115,3 +115,24 @@ def make_deck(name, cards, source_language='NL', target_language='EN'):
     return {'name': name.strip(), 'kind': 'vocabulary',
             'source_language': source_language.strip(), 'target_language': target_language.strip(),
             'cards': cards, 'description': 'Woordenlijst', 'summary': ''}
+
+
+# A mix combines several decks into one virtual deck for practice. Its card ids
+# are '<deck><MIX_SEP><card id>' so every answer is stored on the real deck.
+MIX_SEP = '\x1f'
+
+
+def mix_deck(name, decks):
+    """Virtual vocabulary deck containing the cards of all `decks`."""
+    first = decks[0]
+    return {'name': name, 'kind': 'vocabulary', 'mix': [d['name'] for d in decks],
+            'source_language': first.get('source_language', 'NL'),
+            'target_language': first.get('target_language', 'EN'),
+            'cards': [{**card, 'id': f"{d['name']}{MIX_SEP}{card['id']}"}
+                      for d in decks for card in d.get('cards', [])]}
+
+
+def split_card_id(deck, cid):
+    """(real deck, real card id) for a card id of `deck`, which may be a mix."""
+    real_deck, sep, real_id = str(cid).partition(MIX_SEP)
+    return (real_deck, real_id) if sep else (deck, str(cid))

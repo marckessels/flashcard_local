@@ -1,7 +1,7 @@
 import json
 import random
 import streamlit as st
-from vocabulary import parse_pairs, make_deck, matches, display_answer
+from vocabulary import parse_pairs, make_deck, matches, display_answer, split_card_id
 
 
 def render_import(data, save_deck):
@@ -28,8 +28,8 @@ def render_import(data, save_deck):
                 st.error(str(error))
 
 
-def render(data, deck, user, conn, save_deck):
-    current = next(d for d in data['decks'] if d['name'] == deck)
+def render(current, user, conn, save_deck):
+    deck = current['name']
     if current.get('kind') != 'vocabulary':
         st.info('Dit deck is nog geen woordenlijst. Nieuwe woordenlijsten importeer je via Kaarten.')
         with st.form('v_convert'):
@@ -61,6 +61,7 @@ def exercise(current, user, deck, conn):
         user TEXT, deck TEXT, card_id TEXT, direction INTEGER, attempts INTEGER DEFAULT 0,
         correct INTEGER DEFAULT 0, PRIMARY KEY(user,deck,card_id,direction))''')
     conn.commit()
+    # A mix saves its round under the mix name; answers go to the real decks (see record).
     conn.execute('''CREATE TABLE IF NOT EXISTS vocabulary_rounds(
         user TEXT, deck TEXT, direction INTEGER, mode TEXT, state TEXT NOT NULL,
         PRIMARY KEY(user,deck,direction,mode))''')
@@ -117,6 +118,7 @@ def exercise(current, user, deck, conn):
 
 
 def record(conn, user, deck, cid, direction, correct):
+    deck, cid = split_card_id(deck, cid)
     conn.execute('''INSERT INTO vocabulary_progress(user,deck,card_id,direction,attempts,correct)
         VALUES(?,?,?,?,1,?) ON CONFLICT(user,deck,card_id,direction) DO UPDATE SET
         attempts=attempts+1, correct=vocabulary_progress.correct+excluded.correct''', (user,deck,str(cid),direction,int(correct)))
@@ -185,8 +187,9 @@ def override_answer(conn):
         return
     user, deck, direction, mode = st.session_state.v_context
     cid = st.session_state.v_last_cid
+    real_deck, real_cid = split_card_id(deck, cid)
     conn.execute('UPDATE vocabulary_progress SET correct=correct+1 WHERE user=? AND deck=? AND direction=? AND card_id=?',
-                 (user, deck, direction, cid))
+                 (user, real_deck, direction, real_cid))
     st.session_state.v_queue = [item for item in st.session_state.v_queue if str(item) != cid]
     st.session_state.v_last_answer = (True, *previous[1:])
     st.session_state.v_input = ''
